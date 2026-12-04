@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dashboard Gerbang Kosan Babalebay</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--tx:#1b2430;--mut:#6b7785;--bd:#dde3ea;--ok:#1a8a4a;--no:#c0392b;--ac:#1f5fbf}
+@media(prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1b222b;--tx:#e8edf3;--mut:#93a0ae;--bd:#2c3642;--ok:#4cc27f;--no:#ef6b5b;--ac:#6ea3f5}}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--tx)}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 16px;flex-wrap:wrap}
+h1{font-size:1.1rem;margin:0}h2{font-size:1rem;margin:0 0 10px}
+main{max-width:980px;margin:0 auto;padding:0 12px 24px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px;margin-bottom:12px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:12px}
+.stats .card{margin:0}.n{font-size:1.8rem;font-weight:700}.l{color:var(--mut);font-size:.8rem}
+.pill{padding:3px 10px;border-radius:99px;font-size:.8rem;font-weight:600;background:var(--bd)}
+.pill.on{background:var(--ok);color:#fff}.pill.off{background:var(--no);color:#fff}
+.wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:.88rem}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--bd);white-space:nowrap}th{color:var(--mut);font-weight:600}
+.ok{color:var(--ok);font-weight:600}.no{color:var(--no);font-weight:600}
+input,button{font:inherit;padding:8px 10px;border-radius:7px;border:1px solid var(--bd);background:var(--card);color:var(--tx)}
+button{cursor:pointer;background:var(--ac);color:#fff;border:0}button.sec{background:var(--bd);color:var(--tx)}
+button.dg{background:var(--no)}.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}.row input{flex:1;min-width:130px}
+#login{max-width:340px;margin:12vh auto;display:flex;flex-direction:column;gap:10px}
+#msg{color:var(--no);font-size:.85rem;min-height:1em}.hint{color:var(--mut);font-size:.82rem}
+</style>
+</head>
+<body>
+<div id="login" class="card">
+  <h1>Dashboard Gerbang Babalebay</h1>
+  <input id="em" type="email" placeholder="Email pengelola" autocomplete="username">
+  <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+  <button id="btnLogin">Masuk</button>
+  <div id="msg"></div>
+</div>
+
+<div id="app" hidden>
+<header>
+  <h1>Kontrol Akses Gerbang Parkir - Kosan Babalebay</h1>
+  <div><span id="status" class="pill">Status ESP32: ...</span> <button class="sec" id="btnOut">Keluar</button></div>
+</header>
+<main>
+  <div class="stats">
+    <div class="card"><div class="n" id="sAktif">0</div><div class="l">Kartu penghuni aktif</div></div>
+    <div class="card"><div class="n ok" id="sOk">0</div><div class="l">Akses diterima hari ini</div></div>
+    <div class="card"><div class="n no" id="sNo">0</div><div class="l">Percobaan ditolak hari ini</div></div>
+  </div>
+
+  <div class="card"><h2>Riwayat akses (real-time)</h2>
+    <div class="wrap"><table><thead><tr><th>Waktu</th><th>UID</th><th>Nama</th><th>Kamar</th><th>Status</th><th>Keterangan</th><th>Jaringan</th></tr></thead>
+    <tbody id="logs"><tr><td colspan="7" class="hint">Memuat...</td></tr></tbody></table></div>
+  </div>
+
+  <div class="card"><h2>Kelola kartu penghuni</h2>
+    <div class="row"><input id="fUid" placeholder="UID kartu (mis. E60A1306)"><input id="fNama" placeholder="Nama penghuni"></div>
+    <div class="row"><input id="fKamar" placeholder="Kamar (mis. A-04)"><input id="fPlat" placeholder="Plat kendaraan">
+      <button id="btnAdd">Simpan kartu</button><button class="sec" id="btnReg">Mode daftar: tempel kartu di gerbang</button></div>
+    <div id="regInfo" class="hint"></div>
+    <div class="wrap"><table><thead><tr><th>UID</th><th>Nama</th><th>Kamar</th><th>Plat</th><th>Status</th><th>Aksi</th></tr></thead>
+    <tbody id="users"></tbody></table></div>
+  </div>
+  <p class="hint">Perubahan daftar kartu disinkronkan ke ESP32 setiap 30 detik saat perangkat online.</p>
+</main>
+</div>
+
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/13.3.0/firebase-app.js";
+import {getAuth,signInWithEmailAndPassword,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/13.3.0/firebase-auth.js";
+import {getDatabase,ref,onValue,query,orderByChild,limitToLast,set,update,remove} from "https://www.gstatic.com/firebasejs/13.3.0/firebase-database.js";
+
+const app=initializeApp({
+  apiKey:"AIzaSyDtX1tiyNuFdT_0vwnzLdSLoSn-pB-c6JE",
+  authDomain:"gerbang-babalebay.firebaseapp.com",
+  databaseURL:"https://gerbang-babalebay-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId:"gerbang-babalebay",
+  appId:"1:322900281536:web:15e4b16409c101b4b94525"
+});
+const auth=getAuth(app), db=getDatabase(app);
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let started=false, lastSeen=0, regMode=false, regSince=0;
+
+$("btnLogin").onclick=async()=>{
+  $("msg").textContent="";
+  try{await signInWithEmailAndPassword(auth,$("em").value.trim(),$("pw").value);}
+  catch(e){$("msg").textContent="Login gagal: email/password salah atau akun belum dibuat.";}
+};
+$("btnOut").onclick=()=>signOut(auth);
+
+onAuthStateChanged(auth,u=>{
+  $("login").hidden=!!u; $("app").hidden=!u;
+  if(u&&!started){started=true;mulai();}
+});
+
+function mulai(){
+  // Status perangkat
+  onValue(ref(db,"devices/gate1"),s=>{lastSeen=(s.val()||{}).last_seen||0;cekStatus();});
+  setInterval(cekStatus,10000);
+
+  // Log akses real-time (200 terakhir berdasarkan ts)
+  onValue(query(ref(db,"access_logs"),orderByChild("ts"),limitToLast(200)),s=>{
+    const arr=[]; s.forEach(c=>{arr.push(c.val());});
+    arr.sort((a,b)=>(b.ts||0)-(a.ts||0));
+    const t0=new Date(); t0.setHours(0,0,0,0); const mulaiHari=t0.getTime()/1000;
+    let ok=0,no=0;
+    arr.forEach(l=>{if((l.ts||0)>=mulaiHari){l.status==="DITERIMA"?ok++:no++;}});
+    $("sOk").textContent=ok; $("sNo").textContent=no;
+    $("logs").innerHTML=arr.slice(0,50).map(l=>`<tr><td>${esc(l.waktu)}</td><td>${esc(l.uid)}</td><td>${esc(l.nama)}</td><td>${esc(l.kamar)}</td>
+      <td class="${l.status==="DITERIMA"?"ok":"no"}">${esc(l.status)}</td><td>${esc(l.keterangan)}</td><td>${esc(l.jaringan||"-")}</td></tr>`).join("")
+      ||'<tr><td colspan="7" class="hint">Belum ada riwayat akses.</td></tr>';
+    // Mode daftar: ambil UID dari kartu tak dikenal terbaru
+    if(regMode){
+      const b=arr.find(l=>(l.ts||0)>=regSince-5&&l.keterangan==="Kartu Tidak Terdaftar");
+      if(b){$("fUid").value=b.uid;regMode=false;$("regInfo").textContent="UID "+b.uid+" terbaca. Lengkapi data lalu klik Simpan kartu.";}
+    }
+  });
+
+  // Daftar kartu
+  onValue(ref(db,"users"),s=>{
+    const u=s.val()||{}; const keys=Object.keys(u).sort();
+    $("sAktif").textContent=keys.filter(k=>u[k].aktif).length;
+    $("users").innerHTML=keys.map(k=>`<tr><td>${esc(k)}</td><td>${esc(u[k].nama)}</td><td>${esc(u[k].kamar)}</td><td>${esc(u[k].plat)}</td>
+      <td class="${u[k].aktif?"ok":"no"}">${u[k].aktif?"Aktif":"Nonaktif"}</td>
+      <td><button class="sec" data-t="${esc(k)}" data-a="${u[k].aktif?0:1}">${u[k].aktif?"Nonaktifkan":"Aktifkan"}</button>
+      <button class="dg" data-d="${esc(k)}">Hapus</button></td></tr>`).join("")
+      ||'<tr><td colspan="6" class="hint">Belum ada kartu terdaftar.</td></tr>';
+  });
+}
+
+function cekStatus(){
+  const on=lastSeen&&(Date.now()-lastSeen)<90000, el=$("status");
+  el.textContent="Status ESP32: "+(on?"ONLINE":"OFFLINE"); el.className="pill "+(on?"on":"off");
+}
+
+$("users").onclick=async e=>{
+  const b=e.target.closest("button"); if(!b)return;
+  if(b.dataset.t) await update(ref(db,"users/"+b.dataset.t),{aktif:b.dataset.a==="1"});
+  if(b.dataset.d&&confirm("Hapus kartu "+b.dataset.d+"?")) await remove(ref(db,"users/"+b.dataset.d));
+};
+
+$("btnAdd").onclick=async()=>{
+  const uid=$("fUid").value.trim().toUpperCase().replace(/\s/g,"");
+  if(!/^[0-9A-F]{8,20}$/.test(uid)){alert("UID harus heksadesimal (8-20 karakter), mis. E60A1306.");return;}
+  if(!$("fNama").value.trim()){alert("Nama penghuni wajib diisi.");return;}
+  await set(ref(db,"users/"+uid),{nama:$("fNama").value.trim(),kamar:$("fKamar").value.trim()||"-",plat:$("fPlat").value.trim()||"-",aktif:true});
+  ["fUid","fNama","fKamar","fPlat"].forEach(i=>$(i).value=""); $("regInfo").textContent="Kartu tersimpan.";
+};
+
+$("btnReg").onclick=()=>{
+  regMode=true; regSince=Math.floor(Date.now()/1000);
+  $("regInfo").textContent="Mode daftar aktif: tempelkan kartu BARU di pembaca gerbang (akan ditolak, UID otomatis terisi).";
+};
+</script>
+</body>
+</html>
